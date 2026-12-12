@@ -47,7 +47,7 @@
         "data": {
           "containers_include": "Containers to monitor",
           "scan_interval": "Update interval (seconds)",
-          "update_check_interval": "Auto update check interval (seconds)",
+          "update_check_interval": "Auto update check interval (days, 0 = disabled)",
           "notify_on_down": "Notify when a container goes down",
           "enable_logs": "Enable container logs sensor",
           "logs_tail": "Number of log lines to keep (10-500)"

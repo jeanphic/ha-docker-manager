@@ -13,7 +13,8 @@ CONF_UPDATE_CHECK_INTERVAL = "update_check_interval"
 
 DEFAULT_URL = "unix:///var/run/docker.sock"
 DEFAULT_SCAN_INTERVAL = 30  # seconds
-DEFAULT_UPDATE_CHECK_INTERVAL = 3600  # 1 hour
+SECONDS_PER_DAY = 86400
+DEFAULT_UPDATE_CHECK_INTERVAL = SECONDS_PER_DAY  # 1 day
 DISABLE_UPDATE_CHECK = 0  # 0 = disabled
 
 # Container states
@@ -53,6 +54,13 @@ HA_CONTAINER_NAMES = [
     "home-assistant",
     "hass",
     "ha",
+]
+
+# Socket proxy container names (cannot self-update/stop over TCP/HTTP)
+PROXY_CONTAINER_NAMES = [
+    "docker-socket-proxy",
+    "dockerproxy",
+    "socket-proxy",
 ]
 
 # Icon mapping

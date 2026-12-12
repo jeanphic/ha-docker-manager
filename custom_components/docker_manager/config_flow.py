@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_UPDATE_CHECK_INTERVAL,
     DISABLE_UPDATE_CHECK,
+    SECONDS_PER_DAY,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -251,10 +252,16 @@ class DockerManagerOptionsFlow(OptionsFlowWithReload):
             )
 
         if user_input is not None:
+            update_check_days = int(user_input.get(CONF_UPDATE_CHECK_INTERVAL, 0))
+            update_check_seconds = (
+                update_check_days * SECONDS_PER_DAY
+                if update_check_days > 0
+                else DISABLE_UPDATE_CHECK
+            )
             return self.async_create_entry(title="", data={
                 CONF_CONTAINERS_INCLUDE: user_input.get(CONF_CONTAINERS_INCLUDE, []),
                 CONF_SCAN_INTERVAL: user_input.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
-                CONF_UPDATE_CHECK_INTERVAL: user_input.get(CONF_UPDATE_CHECK_INTERVAL, DISABLE_UPDATE_CHECK),
+                CONF_UPDATE_CHECK_INTERVAL: update_check_seconds,
             })
 
         current_include: list[str] = list(
@@ -279,6 +286,12 @@ class DockerManagerOptionsFlow(OptionsFlowWithReload):
             CONF_UPDATE_CHECK_INTERVAL,
             self.config_entry.data.get(CONF_UPDATE_CHECK_INTERVAL, DEFAULT_UPDATE_CHECK_INTERVAL),
         )
+        if current_update_interval <= 0:
+            current_update_days = 0
+        else:
+            current_update_days = min(
+                365, max(1, round(current_update_interval / SECONDS_PER_DAY))
+            )
 
         return self.async_show_form(
             step_id="init",
@@ -297,8 +310,8 @@ class DockerManagerOptionsFlow(OptionsFlowWithReload):
                         CONF_SCAN_INTERVAL, default=current_interval
                     ): vol.All(int, vol.Range(min=5, max=300)),
                     vol.Optional(
-                        CONF_UPDATE_CHECK_INTERVAL, default=current_update_interval
-                    ): vol.All(int, vol.Range(min=0, max=86400)),
+                        CONF_UPDATE_CHECK_INTERVAL, default=current_update_days
+                    ): vol.All(int, vol.Range(min=0, max=365)),
                     vol.Optional(
                         "notify_on_down",
                         default=self.config_entry.options.get(

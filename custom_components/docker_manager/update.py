@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, ICON_UPDATE, HA_CONTAINER_NAMES
@@ -125,6 +126,12 @@ class DockerContainerUpdate(DockerContainerEntity, UpdateEntity):
             _LOGGER.warning("Refusing to update HA container '%s'", self._container_name)
             return
 
+        if self.coordinator.is_self_proxy_container(self._container_name):
+            raise HomeAssistantError(
+                f"Cannot update '{self._container_name}' through itself over TCP/HTTP; "
+                "update it directly on the host (docker compose pull && docker compose up -d)."
+            )
+
         if self._install_lock:
             _LOGGER.warning(
                 "Update already in progress for %s — ignoring duplicate call",
@@ -147,12 +154,13 @@ class DockerContainerUpdate(DockerContainerEntity, UpdateEntity):
             await self._set_step(100, "✅ Update complete")
             await asyncio.sleep(1.5)
 
+        except HomeAssistantError:
+            raise
         except Exception as err:
             _LOGGER.error("Update failed for %s: %s", self._container_name, err)
-            self._step_label = f"❌ Failed: {err}"
-            self._in_progress = False
-            self.async_write_ha_state()
-            return
+            raise HomeAssistantError(
+                f"Update failed for {self._container_name}: {err}"
+            ) from err
 
         finally:
             self._in_progress = False

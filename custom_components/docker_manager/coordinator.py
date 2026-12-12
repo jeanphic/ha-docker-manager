@@ -14,6 +14,7 @@ import aiodocker
 from aiodocker.exceptions import DockerError
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.helpers.storage import Store
 
@@ -23,6 +24,8 @@ from .const import (
     CONF_CONTAINERS_INCLUDE,
     DISABLE_UPDATE_CHECK,
     HA_CONTAINER_NAMES,
+    PROXY_CONTAINER_NAMES,
+    SECONDS_PER_DAY,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -240,7 +243,11 @@ class DockerCoordinator(DataUpdateCoordinator):
                 self._periodic_update_check(),
                 f"docker_manager_update_check_{self.entry_id}",
             )
-            _LOGGER.info("Auto update check enabled every %ds for %s", self.update_check_interval, self.entry_id)
+            _LOGGER.info(
+                "Auto update check enabled every %s for %s",
+                self._format_interval(self.update_check_interval),
+                self.entry_id,
+            )
         else:
             # Run a one-time check 30s after startup so updates are checked at least once
             async def _initial_check() -> None:
@@ -501,8 +508,8 @@ class DockerCoordinator(DataUpdateCoordinator):
     async def _periodic_update_check(self) -> None:
         """Background task: check all containers for updates at configured interval."""
         _LOGGER.info(
-            "Auto-check started — interval=%ds, first check in 10s",
-            self.update_check_interval,
+            "Auto-check started — interval=%s, first check in 10s",
+            self._format_interval(self.update_check_interval),
         )
         try:
             await asyncio.sleep(10)
@@ -529,8 +536,8 @@ class DockerCoordinator(DataUpdateCoordinator):
                         await asyncio.sleep(1)
 
                     _LOGGER.info(
-                        "Auto-check cycle complete — next in %ds",
-                        self.update_check_interval,
+                        "Auto-check cycle complete — next in %s",
+                        self._format_interval(self.update_check_interval),
                     )
                     await asyncio.sleep(self.update_check_interval)
 
@@ -945,6 +952,7 @@ class DockerCoordinator(DataUpdateCoordinator):
         if self._is_ha_container(name):
             _LOGGER.warning("Refusing to stop Home Assistant container: %s", name)
             return
+        self._guard_self_proxy(name, "stop")
         containers = await self._client.containers.list(all=True)
         for c in containers:
             info = await c.show()
@@ -958,6 +966,7 @@ class DockerCoordinator(DataUpdateCoordinator):
         if self._is_ha_container(name):
             _LOGGER.warning("Refusing to restart Home Assistant container")
             return
+        self._guard_self_proxy(name, "restart")
         containers = await self._client.containers.list(all=True)
         for c in containers:
             info = await c.show()
@@ -970,6 +979,7 @@ class DockerCoordinator(DataUpdateCoordinator):
     async def async_pause_container(self, name: str) -> None:
         if self._is_ha_container(name):
             return
+        self._guard_self_proxy(name, "pause")
         containers = await self._client.containers.list(all=True)
         for c in containers:
             info = await c.show()
@@ -1002,6 +1012,7 @@ class DockerCoordinator(DataUpdateCoordinator):
         if self._is_ha_container(name):
             _LOGGER.warning("Refusing to update Home Assistant container")
             return
+        self._guard_self_proxy(name, "update")
         if not self._client:
             return
 
@@ -1442,6 +1453,34 @@ class DockerCoordinator(DataUpdateCoordinator):
     @staticmethod
     def _is_ha_container(name: str) -> bool:
         return name.lower() in HA_CONTAINER_NAMES
+
+    @staticmethod
+    def _format_interval(seconds: int) -> str:
+        if seconds >= SECONDS_PER_DAY and seconds % SECONDS_PER_DAY == 0:
+            return f"{seconds // SECONDS_PER_DAY}d ({seconds}s)"
+        return f"{seconds}s"
+
+    def is_self_proxy_container(self, name: str) -> bool:
+        """Return True if container is likely the socket proxy serving this TCP/HTTP connection."""
+        if self.url.startswith("unix://"):
+            return False
+        if name.lower() in PROXY_CONTAINER_NAMES:
+            return True
+        cdata = self.get_container_data(name)
+        if cdata and "docker-socket-proxy" in (cdata.image or "").lower():
+            return True
+        return False
+
+    def _guard_self_proxy(self, name: str, action: str) -> None:
+        """Prevent stopping/updating the socket proxy through itself over TCP/HTTP."""
+        if self.is_self_proxy_container(name):
+            msg = (
+                f"Cannot {action} '{name}' through a TCP/HTTP proxy connection ({self.url}) "
+                "because stopping it cuts the Docker API connection. "
+                "Update or restart it directly on the host (e.g. docker compose pull && docker compose up -d)."
+            )
+            _LOGGER.warning(msg)
+            raise HomeAssistantError(msg)
 
     def get_container_data(self, name: str) -> ContainerData | None:
         if self.data:
